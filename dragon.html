@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>龍分形 - 終極深空冥想</title>
+    <style>
+        body { margin: 0; background-color: #000; overflow: hidden; cursor: pointer; }
+        canvas { display: block; }
+        #info {
+            position: absolute; bottom: 20px; width: 100%;
+            color: #ffffff; font-family: 'Courier New', monospace; text-align: center;
+            opacity: 0.1; pointer-events: none; letter-spacing: 4px; font-size: 10px;
+        }
+    </style>
+</head>
+<body>
+
+<div id="info">> ETHER REALM / 7s PULSE / MOTION TRAILS ACTIVE <</div>
+
+<script>
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d");
+    document.body.appendChild(canvas);
+
+    let w, h, lastTime, deltaTime, animationID;
+    let baseLine = [];
+    let stars = []; 
+    let iterations = 15; 
+    let currentIteration = 0;
+    const easeFactor = 0.015; // 稍微再調慢一點，增加優雅感
+
+    let isStarted = false;
+    let growthTimer = 0;
+    const GROWTH_INTERVAL = 7000; 
+
+    let angleY = 0;
+    let angleX = 0;
+
+    class P {
+        constructor(x, y, z = 0) { this.x = x; this.y = y; this.z = z; }
+    }
+
+    class Star {
+        constructor() {
+            let r = 600 + Math.random() * 1600;
+            let theta = Math.random() * Math.PI * 2;
+            let phi = Math.random() * Math.PI;
+            this.pos = new P(Math.sin(phi)*Math.cos(theta)*r, Math.sin(phi)*Math.sin(theta)*r, Math.cos(phi)*r);
+            this.size = 0.1 + Math.random() * 0.6;
+            this.baseOpacity = 0.1 + Math.random() * 0.4;
+        }
+        draw(p) {
+            // 空間霧化：隨深度 (depth) 衰減透明度
+            let fog = Math.max(0, 1 - p.depth / 1200);
+            ctx.fillStyle = `rgba(255,255,255,${this.baseOpacity * p.scale * fog})`;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, this.size * p.scale, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    }
+
+    class lineNode {
+        constructor(s, e) {
+            this.start = new P(s.x, s.y, s.z);
+            this.end = new P(e.x, e.y, e.z);
+            this.current = new P(s.x, s.y, s.z);
+        }
+        update() {
+            this.current.x += (this.end.x - this.current.x) * easeFactor;
+            this.current.y += (this.end.y - this.current.y) * easeFactor;
+            this.current.z += (this.end.z - this.current.z) * easeFactor;
+        }
+    }
+
+    function project(p, rotateMode = 0) {
+        let x = p.x - w/2; let y = p.y - h/2; let z = p.z;
+        if (rotateMode === 1) { let tmp = x; x = -y; y = tmp; }
+        else if (rotateMode === 2) { x = -x; y = -y; }
+        else if (rotateMode === 3) { let tmp = x; x = y; y = -tmp; }
+
+        let x_y = x * Math.cos(angleY) - z * Math.sin(angleY);
+        let z_y = x * Math.sin(angleY) + z * Math.cos(angleY);
+        let y_x = y * Math.cos(angleX) - z_y * Math.sin(angleX);
+        let z_x = y * Math.sin(angleX) + z_y * Math.cos(angleX);
+
+        let focal = 1000;
+        let sc = focal / (focal + z_x);
+        return { x: x_y * sc + w/2, y: y_x * sc + h/2, scale: sc, depth: z_x };
+    }
+
+    async function start() {
+        if (isStarted) return;
+        const ac = new (window.AudioContext || window.webkitAudioContext)();
+        try {
+            const res = await fetch('./music.mp3');
+            const ab = await res.arrayBuffer();
+            const buffer = await ac.decodeAudioData(ab);
+            const s = ac.createBufferSource();
+            s.buffer = buffer; s.connect(ac.destination); s.loop = true; s.start(0);
+        } catch(e){}
+        isStarted = true;
+        document.getElementById('info').style.display = 'none';
+    }
+
+    function init() {
+        w = canvas.width = window.innerWidth;
+        h = canvas.height = window.innerHeight;
+        stars = Array.from({length: 3000}, () => new Star());
+        baseLine = [new lineNode(new P(w*0.43, h*0.5, 0), new P(w*0.57, h*0.5, 0))];
+        lastTime = performance.now();
+        if (animationID) cancelAnimationFrame(animationID);
+        loop(lastTime);
+    }
+
+    function split() {
+        if (iterations <= 0) return;
+        currentIteration++;
+        let next = [];
+        for (let i = 0; i < baseLine.length; i++) {
+            let s = (i === 0) ? baseLine[i].start : baseLine[i-1].end;
+            let e = baseLine[i].end;
+            let mid = new P((s.x+e.x)/2, (s.y+e.y)/2, (s.z+e.z)/2);
+            let vx = (e.x-s.x)/2, vy = (e.y-s.y)/2;
+            let zOff = Math.sqrt(vx*vx + vy*vy) * 0.75;
+            if (i % 2 !== 0) zOff *= -1;
+            let elbow = (i % 2 === 0) ? new P(mid.x + vy, mid.y - vx, mid.z + zOff) : new P(mid.x - vy, mid.y + vx, mid.z + zOff);
+            next.push(new lineNode(s, elbow), new lineNode(elbow, e));
+        }
+        baseLine = next;
+        iterations--;
+    }
+
+    function loop(t) {
+        deltaTime = t - lastTime; lastTime = t;
+        if (isStarted) {
+            growthTimer += deltaTime;
+            if (growthTimer >= GROWTH_INTERVAL) { split(); growthTimer = 0; }
+            angleY += 0.001; 
+            angleX = Math.sin(t * 0.0002) * 0.15;
+        }
+
+        baseLine.forEach(n => n.update());
+
+        // 殘影效應：不完全清除畫面
+        ctx.fillStyle = "rgba(0, 0, 0, 0.15)";
+        ctx.fillRect(0, 0, w, h);
+        
+        stars.forEach(s => { 
+            let p = project(s.pos, 0); 
+            if(p.scale > 0) s.draw(p); 
+        });
+
+        // 生物呼吸感：計算緩慢的亮度脈動
+        let breath = 0.85 + Math.sin(t * 0.0008) * 0.15;
+
+        let dragonCount = currentIteration >= 6 ? 4 : 1;
+        for (let d = 0; d < dragonCount; d++) {
+            if (baseLine.length === 0) continue;
+            ctx.beginPath();
+            let p0 = project(baseLine[0].current, d);
+            ctx.moveTo(p0.x, p0.y);
+            for (let n of baseLine) {
+                let p = project(n.current, d);
+                // 結合深度、呼吸感、空間感
+                let b = Math.max(40, (255 - p.depth * 0.15) * breath);
+                ctx.strokeStyle = `rgb(${b},${b},${b})`;
+                ctx.lineWidth = 0.1 + p.scale * 0.5;
+                ctx.lineTo(p.x, p.y);
+                ctx.stroke(); 
+                ctx.beginPath(); ctx.moveTo(p.x, p.y);
+            }
+        }
+        animationID = requestAnimationFrame(loop);
+    }
+
+    window.addEventListener('click', start);
+    window.addEventListener('resize', init);
+    init();
+</script>
+</body>
+</html>
